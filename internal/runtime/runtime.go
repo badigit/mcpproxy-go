@@ -177,6 +177,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 
 	// Initialize activity service for logging tool calls and events
 	activityService := NewActivityService(storageManager, logger)
+	activityService.journalRetention = cfg.JournalRetentionEnabled
 
 	// Initialize sensitive data detector if configured (Spec 026)
 	if cfg.SensitiveDataDetection != nil && cfg.SensitiveDataDetection.IsEnabled() {
