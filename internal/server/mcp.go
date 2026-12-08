@@ -901,7 +901,7 @@ func (p *MCPProxyServer) handleListRegistries(ctx context.Context, _ mcp.CallToo
 			"id":          reg.ID,
 			"name":        reg.Name,
 			"description": reg.Description,
-			"url":         reg.URL,
+			"url":         redactCatalogURL(reg.URL),
 			"tags":        reg.Tags,
 			"count":       reg.Count,
 		})
@@ -1804,14 +1804,14 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 
 	if err != nil {
 		// Record error in tool call history
-		toolCallRecord.Error = err.Error()
+		toolCallRecord.Error = catalogError(err.Error())
 
 		// Log upstream errors for debugging server stability
 		p.logger.Debug("Upstream tool call failed",
 			zap.String("server", serverName),
 			zap.String("tool", actualToolName),
 			zap.String("tool_variant", toolVariant),
-			zap.Error(err),
+			zap.String("error", catalogError(err.Error())),
 			zap.String("error_type", "upstream_failure"))
 
 		// Store error tool call
@@ -1829,11 +1829,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		if intent != nil {
 			intentMap = intent.ToMap()
 		}
-		p.emitActivityToolCallCompleted(serverName, actualToolName, sessionID, requestID, activitySource, "error", err.Error(), duration.Milliseconds(), activityArgs, "", false, toolVariant, intentMap, contentTrust)
+		p.emitActivityToolCallCompleted(serverName, actualToolName, sessionID, requestID, activitySource, "error", catalogError(err.Error()), duration.Milliseconds(), activityArgs, "", false, toolVariant, intentMap, contentTrust)
 
 		// Spec 024: Emit internal tool call event for error
 		internalToolName := "call_tool_" + intent.OperationType // e.g., "call_tool_read"
-		p.emitActivityInternalToolCall(internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, "error", err.Error(), time.Since(internalStartTime).Milliseconds(), activityArgs, nil, intentMap, "")
+		p.emitActivityInternalToolCall(internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, "error", catalogError(err.Error()), time.Since(internalStartTime).Milliseconds(), activityArgs, nil, intentMap, "")
 
 		return p.createDetailedErrorResponse(err, serverName, actualToolName), nil
 	}
@@ -2205,21 +2205,20 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 
 	if err != nil {
 		// Record error in tool call history
-		toolCallRecord.Error = err.Error()
+		toolCallRecord.Error = catalogError(err.Error())
 
 		// Log upstream errors for debugging server stability
 		p.logger.Debug("Upstream tool call failed",
 			zap.String("server", serverName),
 			zap.String("tool", actualToolName),
-			zap.Error(err),
+			zap.String("error", catalogError(err.Error())),
 			zap.String("error_type", "upstream_failure"))
 
 		// Errors are now enriched at their source with context and guidance
 		// Log error with additional context for debugging
 		p.logger.Error("Tool call failed",
 			zap.String("tool_name", toolName),
-			zap.Any("args", args),
-			zap.Error(err),
+			zap.String("error", catalogError(err.Error())),
 			zap.String("server_name", serverName),
 			zap.String("actual_tool", actualToolName))
 
@@ -2234,7 +2233,7 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 		}
 
 		// Emit activity completed event for error with determined source (legacy - no intent)
-		p.emitActivityToolCallCompleted(serverName, actualToolName, sessionID, requestID, activitySource, "error", err.Error(), duration.Milliseconds(), activityArgs, "", false, "", nil, "")
+		p.emitActivityToolCallCompleted(serverName, actualToolName, sessionID, requestID, activitySource, "error", catalogError(err.Error()), duration.Milliseconds(), activityArgs, "", false, "", nil, "")
 
 		return p.createDetailedErrorResponse(err, serverName, actualToolName), nil
 	}
@@ -2864,8 +2863,8 @@ func (p *MCPProxyServer) handleEnableUpstream(ctx context.Context, request mcp.C
 			}).EnableServer(ctx, serverName, enabled)
 
 			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("Failed to %s server '%s': %v",
-					map[bool]string{true: "enable", false: "disable"}[enabled], serverName, err)), nil
+				return mcp.NewToolResultError(fmt.Sprintf("Failed to %s server '%s'; details withheld from MCP",
+					map[bool]string{true: "enable", false: "disable"}[enabled], serverName)), nil
 			}
 
 			action := "enabled"
@@ -2907,7 +2906,7 @@ func (p *MCPProxyServer) handleRestartUpstream(ctx context.Context, request mcp.
 			}).RestartServer(ctx, serverName)
 
 			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("Failed to restart server '%s': %v", serverName, err)), nil
+				return mcp.NewToolResultError(fmt.Sprintf("Failed to restart server '%s'; details withheld from MCP", serverName)), nil
 			}
 
 			result := map[string]interface{}{
@@ -3178,7 +3177,7 @@ func (p *MCPProxyServer) handleInspectQuarantinedTools(ctx context.Context, requ
 
 		// Try to get connection status for diagnostics
 		if c, exists := p.upstreamManager.GetClient(serverName); exists {
-			connectionStatus := c.GetConnectionStatus()
+			connectionStatus := redactConnectionStatus(c.GetConnectionStatus())
 			return mcp.NewToolResultError(fmt.Sprintf("Quarantined server '%s' failed to connect within %v timeout. Connection status: %v. This may indicate the server process is not running, there's a network issue, or the server is unstable (see issue #105).", serverName, connectionTimeout, connectionStatus)), nil
 		}
 
@@ -3189,9 +3188,9 @@ func (p *MCPProxyServer) handleInspectQuarantinedTools(ctx context.Context, requ
 		if result.err != nil {
 			p.logger.Error("⚠️ Connection wait failed",
 				zap.String("server", serverName),
-				zap.Error(result.err))
+				zap.String("error", catalogError(result.err.Error())))
 			supervisor.RecordInspectionFailure(serverName)
-			return mcp.NewToolResultError(fmt.Sprintf("Connection wait failed: %v", result.err)), nil
+			return mcp.NewToolResultError("Connection wait failed; details withheld from MCP"), nil
 		}
 
 		client = result.client
@@ -3214,20 +3213,19 @@ func (p *MCPProxyServer) handleInspectQuarantinedTools(ctx context.Context, requ
 		p.logger.Info("🔍 INSPECT_QUARANTINED: ListTools call completed",
 			zap.String("server", serverName),
 			zap.Bool("success", err == nil),
-			zap.Int("tool_count", len(tools)),
-			zap.Error(err))
+			zap.Int("tool_count", len(tools)))
 		if err != nil {
 			// Handle broken pipe and other connection errors gracefully
 			p.logger.Warn("Failed to retrieve tools from quarantined server, treating as disconnected",
 				zap.String("server", serverName),
-				zap.Error(err))
+				zap.String("error", catalogError(err.Error())))
 
 			// Force disconnect the client to update its state
 			_ = client.Disconnect()
 
 			// Provide connection error information instead of failing completely
-			connectionStatus := client.GetConnectionStatus()
-			connectionStatus["connection_error"] = err.Error()
+			connectionStatus := redactConnectionStatus(client.GetConnectionStatus())
+			connectionStatus["connection_error"] = catalogError(err.Error())
 
 			toolsAnalysis = []map[string]interface{}{
 				{
@@ -3235,7 +3233,7 @@ func (p *MCPProxyServer) handleInspectQuarantinedTools(ctx context.Context, requ
 					"status":          "QUARANTINED_CONNECTION_FAILED",
 					"message":         fmt.Sprintf("Server '%s' is quarantined and connection failed during tool retrieval. This may indicate the server process crashed or disconnected.", serverName),
 					"connection_info": connectionStatus,
-					"error_details":   err.Error(),
+					"error_details":   catalogError(err.Error()),
 					"next_steps":      "The server connection failed. Check server process status, logs, and configuration. Server may need to be restarted.",
 					"security_note":   "Connection failure prevents tool analysis. Server must be stable and connected for security inspection.",
 				},
@@ -4312,10 +4310,7 @@ func (p *MCPProxyServer) handleTailLog(_ context.Context, request mcp.CallToolRe
 
 	// Add connection status if available
 	if client, exists := p.upstreamManager.GetClient(name); exists {
-		connectionStatus := client.GetConnectionStatus()
-		if value, ok := connectionStatus["last_error"].(string); ok {
-			connectionStatus["last_error"] = catalogError(value)
-		}
+		connectionStatus := redactConnectionStatus(client.GetConnectionStatus())
 		result["connection_status"] = connectionStatus
 	}
 
@@ -4337,12 +4332,10 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 	if errors.As(err, &httpErr) {
 		// We have HTTP error details
 		errorDetails := map[string]interface{}{
-			"error": httpErr.Error(),
+			"error": "Upstream HTTP request failed; response details withheld from MCP",
 			"http_details": map[string]interface{}{
-				"status_code":   httpErr.StatusCode,
-				"response_body": httpErr.Body,
-				"server_url":    httpErr.URL,
-				"method":        httpErr.Method,
+				"status_code": httpErr.StatusCode,
+				"server_url":  redactCatalogURL(httpErr.URL),
 			},
 			"troubleshooting": p.generateTroubleshootingAdvice(httpErr.StatusCode, httpErr.Body),
 		}
@@ -4354,16 +4347,14 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 	if errors.As(err, &jsonRPCErr) {
 		// We have JSON-RPC error details
 		errorDetails := map[string]interface{}{
-			"error":      jsonRPCErr.Message,
+			"error":      "Upstream JSON-RPC request failed; response details withheld from MCP",
 			"error_code": jsonRPCErr.Code,
-			"error_data": jsonRPCErr.Data,
 		}
 
 		if jsonRPCErr.HTTPError != nil {
 			errorDetails["http_details"] = map[string]interface{}{
-				"status_code":   jsonRPCErr.HTTPError.StatusCode,
-				"response_body": jsonRPCErr.HTTPError.Body,
-				"server_url":    jsonRPCErr.HTTPError.URL,
+				"status_code": jsonRPCErr.HTTPError.StatusCode,
+				"server_url":  redactCatalogURL(jsonRPCErr.HTTPError.URL),
 			}
 			errorDetails["troubleshooting"] = p.generateTroubleshootingAdvice(jsonRPCErr.HTTPError.StatusCode, jsonRPCErr.HTTPError.Body)
 		}
@@ -4379,7 +4370,7 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 		statusCode := p.extractStatusCodeFromError(errStr)
 
 		errorDetails := map[string]interface{}{
-			"error":       errStr,
+			"error":       "Upstream request failed; details withheld from MCP",
 			"server_name": serverName,
 			"tool_name":   toolName,
 		}
@@ -4395,7 +4386,7 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 
 	// Fallback to enhanced error message
 	errorDetails := map[string]interface{}{
-		"error":           errStr,
+		"error":           "Upstream request failed; details withheld from MCP",
 		"server_name":     serverName,
 		"tool_name":       toolName,
 		"troubleshooting": "Check server configuration, connectivity, and authentication credentials",
@@ -4447,13 +4438,13 @@ func (p *MCPProxyServer) generateTroubleshootingAdvice(statusCode int, errorBody
 		return "Resource not found. Check API endpoint URL, server configuration, or verify the requested resource exists."
 
 	case 429:
-		return "Rate limit exceeded. Wait before retrying or check if you need a higher rate limit plan."
+		return "Rate limit exceeded. Before retrying a write, verify its outcome or use an idempotency key."
 
 	case 500:
-		return "Internal server error. The upstream service is experiencing issues. Try again later or contact the service provider."
+		return "Internal server error. Check the upstream status. Before retrying a write, verify its outcome or use an idempotency key."
 
 	case 502, 503, 504:
-		return "Service unavailable or timeout. The upstream service may be down or overloaded. Check service status and try again later."
+		return "Service unavailable or timeout. Check the upstream status. Before retrying a write, verify its outcome or use an idempotency key."
 
 	default:
 		if strings.Contains(strings.ToLower(errorBody), "api key") {

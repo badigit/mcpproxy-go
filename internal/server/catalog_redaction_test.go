@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 func TestCatalogRedactsOpaqueCredentials(t *testing.T) {
@@ -44,6 +46,32 @@ func TestCatalogRedactsOpaqueCredentials(t *testing.T) {
 	}
 	if srv.Headers["X-Custom"] != canary {
 		t.Fatal("redaction changed the stored input")
+	}
+}
+
+func TestTransportErrorsAndConnectionStatusDoNotDiscloseCredentials(t *testing.T) {
+	proxy := createTestMCPProxyServer(t)
+	const canary = "synthetic-transport-secret-1963"
+	httpErr := &transport.HTTPError{StatusCode: 401, Body: canary, URL: "https://u:" + canary + "@example.test/" + canary + "?key=" + canary, Method: canary}
+	jsonErr := &transport.JSONRPCError{Code: -32001, Message: canary, Data: map[string]string{"detail": canary}, HTTPError: httpErr}
+	for _, err := range []error{httpErr, jsonErr, errors.New("HTTP 502 " + canary), errors.New(canary)} {
+		result := proxy.createDetailedErrorResponse(err, "example", "lookup")
+		encoded, marshalErr := json.Marshal(result)
+		if marshalErr != nil || strings.Contains(string(encoded), canary) || !result.IsError {
+			t.Fatal("transport error exposed fixture credentials or lost error status")
+		}
+	}
+	encodedHTTP, err := json.Marshal(proxy.createDetailedErrorResponse(httpErr, "example", "lookup"))
+	if err != nil || !strings.Contains(string(encodedHTTP), "401") || !strings.Contains(string(encodedHTTP), "Authentication required") {
+		t.Fatal("HTTP error lost its status code or safe troubleshooting advice")
+	}
+	encodedRPC, err := json.Marshal(proxy.createDetailedErrorResponse(jsonErr, "example", "lookup"))
+	if err != nil || !strings.Contains(string(encodedRPC), "-32001") {
+		t.Fatal("JSON-RPC error lost its error code")
+	}
+	encoded, err := json.Marshal(redactConnectionStatus(map[string]interface{}{"state": "error", "last_error": canary, "unexpected": canary}))
+	if err != nil || strings.Contains(string(encoded), canary) || !strings.Contains(string(encoded), `"state":"error"`) {
+		t.Fatal("connection status exposed fixture credentials or lost state")
 	}
 }
 

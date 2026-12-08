@@ -82,6 +82,19 @@ func catalogError(message string) string {
 	return "Connection details withheld from MCP catalog"
 }
 
+func redactConnectionStatus(status map[string]interface{}) map[string]interface{} {
+	result := make(map[string]interface{}, len(status))
+	for _, key := range []string{"state", "connected", "connecting", "should_retry", "retry_count", "server_name", "last_retry_time"} {
+		if value, ok := status[key]; ok {
+			result[key] = value
+		}
+	}
+	if _, ok := status["last_error"]; ok {
+		result["last_error"] = "Connection details withheld from MCP catalog"
+	}
+	return result
+}
+
 // Catalog values are opaque: arbitrary header and environment names can carry credentials.
 func redactCatalogValues(values map[string]string) map[string]string {
 	if values == nil {
