@@ -2386,7 +2386,7 @@ func TestE2E_PatchPreservesOAuthConfig(t *testing.T) {
 	require.NotNil(t, foundServer, "Should find the test server")
 
 	// Verify URL was updated
-	assert.Equal(t, "https://new-url.com/mcp", foundServer["url"], "URL should be updated")
+	assert.Equal(t, "https://new-url.com/[redacted]", foundServer["url"], "URL origin should be updated")
 
 	// Note: OAuth config is intentionally NOT exposed in list responses for security
 	// The fact that the patch succeeded and didn't error is indirect evidence OAuth is preserved
@@ -2480,16 +2480,22 @@ func TestE2E_PatchDeepMergesEnvAndHeaders(t *testing.T) {
 	// CRITICAL: Verify existing env vars are preserved (deep merge)
 	envMap, ok := foundServer["env"].(map[string]interface{})
 	require.True(t, ok, "Env should be a map")
-	assert.Equal(t, "existing_value", envMap["EXISTING_VAR"], "EXISTING_VAR must be preserved")
-	assert.Equal(t, "another_value", envMap["ANOTHER_VAR"], "ANOTHER_VAR must be preserved")
-	assert.Equal(t, "new_value", envMap["NEW_VAR"], "NEW_VAR must be added")
+	assert.Equal(t, "[redacted]", envMap["EXISTING_VAR"])
+	assert.Equal(t, "[redacted]", envMap["ANOTHER_VAR"])
+	assert.Equal(t, "[redacted]", envMap["NEW_VAR"])
 
 	// CRITICAL: Verify existing headers are preserved (deep merge)
 	headersMap, ok := foundServer["headers"].(map[string]interface{})
 	require.True(t, ok, "Headers should be a map")
-	assert.Equal(t, "Bearer token", headersMap["Authorization"], "Authorization must be preserved")
-	assert.Equal(t, "custom-value", headersMap["X-Custom"], "X-Custom must be preserved")
-	assert.Equal(t, "new-header-value", headersMap["X-New-Header"], "X-New-Header must be added")
+	assert.Equal(t, "[redacted]", headersMap["Authorization"])
+	assert.Equal(t, "[redacted]", headersMap["X-Custom"])
+	assert.Equal(t, "[redacted]", headersMap["X-New-Header"])
+	stored, err := env.proxyServer.runtime.StorageManager().GetUpstreamServer("deep-merge-test")
+	require.NoError(t, err)
+	assert.Equal(t, "existing_value", stored.Env["EXISTING_VAR"])
+	assert.Equal(t, "new_value", stored.Env["NEW_VAR"])
+	assert.Equal(t, "Bearer token", stored.Headers["Authorization"])
+	assert.Equal(t, "new-header-value", stored.Headers["X-New-Header"])
 
 	// Step 4: Clean up
 	deleteRequest := mcp.CallToolRequest{}
@@ -2592,13 +2598,18 @@ func TestE2E_MultipleEnableDisablePreservesConfig(t *testing.T) {
 	// Verify env
 	envMap, ok := foundServer["env"].(map[string]interface{})
 	require.True(t, ok, "env should be a map")
-	assert.Equal(t, "secret", envMap["API_KEY"], "API_KEY must be preserved")
-	assert.Equal(t, "true", envMap["DEBUG"], "DEBUG must be preserved")
+	assert.Equal(t, "[redacted]", envMap["API_KEY"])
+	assert.Equal(t, "[redacted]", envMap["DEBUG"])
 
 	// Verify headers
 	headersMap, ok := foundServer["headers"].(map[string]interface{})
 	require.True(t, ok, "headers should be a map")
-	assert.Equal(t, "Bearer token", headersMap["Authorization"], "Authorization must be preserved")
+	assert.Equal(t, "[redacted]", headersMap["Authorization"])
+	stored, err := env.proxyServer.runtime.StorageManager().GetUpstreamServer("toggle-test-server")
+	require.NoError(t, err)
+	assert.Equal(t, "secret", stored.Env["API_KEY"])
+	assert.Equal(t, "true", stored.Env["DEBUG"])
+	assert.Equal(t, "Bearer token", stored.Headers["Authorization"])
 
 	// Verify isolation - in list response, isolation is under docker_isolation.server_isolation
 	dockerIsolation, ok := foundServer["docker_isolation"].(map[string]interface{})

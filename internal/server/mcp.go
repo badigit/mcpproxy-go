@@ -2686,10 +2686,10 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			"name":        server.Name,
 			"protocol":    server.Protocol,
 			"command":     server.Command,
-			"args":        server.Args,
-			"url":         server.URL,
-			"env":         server.Env,
-			"headers":     server.Headers,
+			"args":        redactCatalogArgs(server.Args),
+			"url":         redactCatalogURL(server.URL),
+			"env":         redactCatalogValues(server.Env),
+			"headers":     redactCatalogValues(server.Headers),
 			"enabled":     server.Enabled,
 			"quarantined": server.Quarantined,
 			"created":     server.Created,
@@ -2720,7 +2720,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 
 			serverMap["connection_status"] = map[string]interface{}{
 				"state":            connState,
-				"last_error":       lastError,
+				"last_error":       catalogError(lastError),
 				"retry_count":      connInfo.RetryCount,
 				"last_retry_time":  connInfo.LastRetryTime.Format(time.RFC3339),
 				"container_id":     containerInfo["container_id"],
@@ -2762,7 +2762,14 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			}
 		}
 
-		serverMap["health"] = health.CalculateHealth(healthInput, health.DefaultHealthConfig())
+		healthStatus := health.CalculateHealth(healthInput, health.DefaultHealthConfig())
+		if lastError != "" || healthInput.RefreshLastError != "" {
+			healthStatus.Detail = "Connection details withheld from MCP catalog"
+			if healthStatus.Level != health.LevelHealthy {
+				healthStatus.Summary = "Connection or authentication issue"
+			}
+		}
+		serverMap["health"] = healthStatus
 
 		// Add Docker isolation information
 		dockerInfo := map[string]interface{}{
@@ -3714,7 +3721,7 @@ func (p *MCPProxyServer) handleUpdateUpstream(ctx context.Context, request mcp.C
 	if configDiff != nil && !configDiff.IsEmpty() {
 		p.logger.Info("Server config updated via MCP tool",
 			zap.String("server", name),
-			zap.Any("modified", configDiff.Modified),
+			zap.Any("modified", redactConfigDiff(configDiff.Modified)),
 			zap.Strings("removed", configDiff.Removed))
 	}
 
@@ -3762,7 +3769,7 @@ func (p *MCPProxyServer) handleUpdateUpstream(ctx context.Context, request mcp.C
 	// Include diff in response for LLM transparency (T4.3)
 	if configDiff != nil && !configDiff.IsEmpty() {
 		responseMap["changes"] = map[string]interface{}{
-			"modified": configDiff.Modified,
+			"modified": redactConfigDiff(configDiff.Modified),
 			"removed":  configDiff.Removed,
 		}
 	}
@@ -3823,7 +3830,7 @@ func (p *MCPProxyServer) handlePatchUpstream(_ context.Context, request mcp.Call
 	if configDiff != nil && !configDiff.IsEmpty() {
 		p.logger.Info("Server config patched via MCP tool",
 			zap.String("server", name),
-			zap.Any("modified", configDiff.Modified),
+			zap.Any("modified", redactConfigDiff(configDiff.Modified)),
 			zap.Strings("removed", configDiff.Removed))
 	}
 
@@ -3860,7 +3867,7 @@ func (p *MCPProxyServer) handlePatchUpstream(_ context.Context, request mcp.Call
 	// Include diff in response for LLM transparency (T4.3)
 	if configDiff != nil && !configDiff.IsEmpty() {
 		responseMap["changes"] = map[string]interface{}{
-			"modified": configDiff.Modified,
+			"modified": redactConfigDiff(configDiff.Modified),
 			"removed":  configDiff.Removed,
 		}
 	}
