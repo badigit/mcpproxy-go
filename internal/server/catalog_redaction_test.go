@@ -8,17 +8,20 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 )
 
 func TestCatalogRedactsOpaqueCredentials(t *testing.T) {
 	proxy := createTestMCPProxyServer(t)
 	const canary = "synthetic-catalog-canary-23972"
+	proxy.config.DockerIsolation.ExtraArgs = []string{canary}
 	srv := &config.ServerConfig{
-		Name: "redaction-check", Protocol: "http", Enabled: false,
-		URL:     "https://user:" + canary + "@example.test/" + canary + "?token=" + canary,
-		Args:    []string{canary},
-		Headers: map[string]string{"Authorization": "Bearer " + canary, "X-Custom": canary, "X-Ref": "${env:EXAMPLE}"},
-		Env:     map[string]string{"CUSTOM": canary, "REF": "${env:EXAMPLE}"},
+		Name: "redaction-check", Protocol: "http", Command: "runner", Enabled: false,
+		URL:       "https://user:" + canary + "@example.test/" + canary + "?token=" + canary,
+		Args:      []string{canary},
+		Headers:   map[string]string{"Authorization": "Bearer " + canary, "X-Custom": canary, "X-Ref": "${env:EXAMPLE}"},
+		Env:       map[string]string{"CUSTOM": canary, "REF": "${env:EXAMPLE}"},
+		Isolation: &config.IsolationConfig{ExtraArgs: []string{canary}},
 	}
 	if err := proxy.storage.SaveUpstreamServer(srv); err != nil {
 		t.Fatal("could not save synthetic fixture")
@@ -41,6 +44,47 @@ func TestCatalogRedactsOpaqueCredentials(t *testing.T) {
 	}
 	if srv.Headers["X-Custom"] != canary {
 		t.Fatal("redaction changed the stored input")
+	}
+}
+
+func TestQuarantineCatalogDoesNotSerializeConfigSecrets(t *testing.T) {
+	proxy := createTestMCPProxyServer(t)
+	const canary = "synthetic-quarantine-credential-374"
+	err := proxy.storage.SaveUpstreamServer(&config.ServerConfig{
+		Name: "quarantined-test", Quarantined: true, URL: "https://example.test/" + canary,
+		Headers: map[string]string{"X-Custom": canary}, Env: map[string]string{"VAR": canary},
+	})
+	if err != nil {
+		t.Fatal("could not save synthetic fixture")
+	}
+	result, err := proxy.handleListQuarantinedUpstreams(context.Background())
+	if err != nil || result == nil || result.IsError {
+		t.Fatal("quarantine catalog request failed")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(encoded), canary) {
+		t.Fatal("quarantine catalog exposed fixture credentials")
+	}
+	if !strings.Contains(string(encoded), "quarantined-test") || !strings.Contains(string(encoded), "X-Custom") {
+		t.Fatal("quarantine catalog lost required metadata")
+	}
+}
+
+func TestDiagnosticsAndIsolationRedactErrorAndArguments(t *testing.T) {
+	const canary = "synthetic-diagnostics-credential-486"
+	diag := &contracts.Diagnostics{
+		UpstreamErrors:  []contracts.UpstreamError{{ServerName: "example", ErrorMessage: canary}},
+		OAuthRequired:   []contracts.OAuthRequirement{{ServerName: "example", Message: canary}},
+		OAuthIssues:     []contracts.OAuthIssue{{ServerName: "example", Error: canary, Issue: canary, Resolution: canary}},
+		RuntimeWarnings: []string{canary}, DockerStatus: &contracts.DockerStatus{Error: canary},
+	}
+	docker := &config.DockerIsolationConfig{ExtraArgs: []string{canary}}
+	encoded, err := json.Marshal([]interface{}{redactDiagnostics(diag), redactDockerConfig(docker), catalogConnectionMessage(statusError, canary), redactCatalogArgs([]string{canary})})
+	if err != nil || strings.Contains(string(encoded), canary) {
+		t.Fatal("sanitized output exposed fixture credentials")
+	}
+	if diag.UpstreamErrors[0].ErrorMessage != canary || docker.ExtraArgs[0] != canary {
+		t.Fatal("redaction mutated original diagnostics or config")
 	}
 }
 

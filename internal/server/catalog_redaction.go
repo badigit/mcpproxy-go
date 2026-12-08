@@ -4,8 +4,54 @@ import (
 	"net/url"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
+
+func redactDockerConfig(cfg *config.DockerIsolationConfig) *config.DockerIsolationConfig {
+	if cfg == nil {
+		return nil
+	}
+	copy := *cfg
+	copy.ExtraArgs = redactCatalogArgs(cfg.ExtraArgs)
+	return &copy
+}
+
+func catalogConnectionMessage(status, message string) string {
+	if status == statusError || status == statusTimeout {
+		return catalogError(message)
+	}
+	return message
+}
+
+func redactDiagnostics(diag *contracts.Diagnostics) *contracts.Diagnostics {
+	if diag == nil {
+		return nil
+	}
+	result := *diag
+	result.UpstreamErrors = append([]contracts.UpstreamError(nil), diag.UpstreamErrors...)
+	for i := range result.UpstreamErrors {
+		result.UpstreamErrors[i].ErrorMessage = catalogError(result.UpstreamErrors[i].ErrorMessage)
+	}
+	result.OAuthRequired = append([]contracts.OAuthRequirement(nil), diag.OAuthRequired...)
+	for i := range result.OAuthRequired {
+		result.OAuthRequired[i].Message = catalogError(result.OAuthRequired[i].Message)
+	}
+	result.OAuthIssues = append([]contracts.OAuthIssue(nil), diag.OAuthIssues...)
+	for i := range result.OAuthIssues {
+		result.OAuthIssues[i].Error = catalogError(result.OAuthIssues[i].Error)
+		result.OAuthIssues[i].Issue = catalogError(result.OAuthIssues[i].Issue)
+		result.OAuthIssues[i].Resolution = catalogError(result.OAuthIssues[i].Resolution)
+		result.OAuthIssues[i].DocumentationURL = redactCatalogURL(result.OAuthIssues[i].DocumentationURL)
+	}
+	result.RuntimeWarnings = redactCatalogArgs(diag.RuntimeWarnings)
+	if diag.DockerStatus != nil {
+		docker := *diag.DockerStatus
+		docker.Error = catalogError(docker.Error)
+		result.DockerStatus = &docker
+	}
+	return &result
+}
 
 func redactCatalogArgs(args []string) []string {
 	if args == nil {

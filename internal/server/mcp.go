@@ -580,14 +580,14 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			mcp.WithDestructiveHintAnnotation(true),
 			mcp.WithString("operation",
 				mcp.Required(),
-				mcp.Description("Operation: list, add, remove, update, patch, tail_log. 'update' and 'patch' use smart merge - only specified fields change, others preserved. For quarantine operations, use the 'quarantine_security' tool."),
+				mcp.Description("Operation: list, add, remove, update, patch, tail_log. List and configuration diffs redact credential-bearing values. tail_log reports line counts and connection state, but withholds log contents; use protected local logs for details. 'update' and 'patch' use smart merge - only specified fields change, others preserved. For quarantine operations, use the 'quarantine_security' tool."),
 				mcp.Enum("list", "add", "remove", "update", "patch", "tail_log"),
 			),
 			mcp.WithString("name",
 				mcp.Description("Server name (required for add/remove/update/patch/tail_log operations)"),
 			),
 			mcp.WithNumber("lines",
-				mcp.Description("Number of lines to tail from server log (default: 50, max: 500) - used with tail_log operation"),
+				mcp.Description("Number of log lines to count (default: 50, max: 500); contents are withheld in tail_log output."),
 			),
 			mcp.WithString("command",
 				mcp.Description("Command to run for stdio servers (e.g., 'uvx', 'python')"),
@@ -2804,7 +2804,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 					"image":        server.Isolation.Image,
 					"network_mode": server.Isolation.NetworkMode,
 					"working_dir":  server.Isolation.WorkingDir,
-					"extra_args":   server.Isolation.ExtraArgs,
+					"extra_args":   redactCatalogArgs(server.Isolation.ExtraArgs),
 				}
 			}
 
@@ -2829,7 +2829,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		"docker_status": map[string]interface{}{
 			"available":        dockerAvailable,
 			"global_enabled":   dockerIsolationGlobalEnabled,
-			"isolation_config": p.config.DockerIsolation,
+			"isolation_config": redactDockerConfig(p.config.DockerIsolation),
 		},
 	}
 
@@ -2939,10 +2939,10 @@ func (p *MCPProxyServer) handleDoctor(ctx context.Context, request mcp.CallToolR
 			}).Doctor(ctx)
 
 			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("Failed to run diagnostics: %v", err)), nil
+				return mcp.NewToolResultError("Failed to run diagnostics; details withheld from MCP"), nil
 			}
 
-			jsonResult, err := json.Marshal(diag)
+			jsonResult, err := json.Marshal(redactDiagnostics(diag))
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize diagnostics: %v", err)), nil
 			}
@@ -3015,15 +3015,27 @@ func (p *MCPProxyServer) getDockerContainerInfo(client *managed.Client) map[stri
 	return result
 }
 
-func (p *MCPProxyServer) handleListQuarantinedUpstreams(_ context.Context) (*mcp.CallToolResult, error) {
+func (p *MCPProxyServer) handleListQuarantinedUpstreams(ctx context.Context) (*mcp.CallToolResult, error) {
 	servers, err := p.storage.ListQuarantinedUpstreamServers()
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to list quarantined upstreams: %v", err)), nil
 	}
 
+	visible := make([]map[string]interface{}, 0, len(servers))
+	for _, server := range servers {
+		if authCtx := auth.AuthContextFromContext(ctx); authCtx != nil && !authCtx.IsAdmin() && !authCtx.CanAccessServer(server.Name) {
+			continue
+		}
+		visible = append(visible, map[string]interface{}{
+			"name": server.Name, "protocol": server.Protocol,
+			"url": redactCatalogURL(server.URL), "enabled": server.Enabled,
+			"quarantined": server.Quarantined, "headers": redactCatalogValues(server.Headers),
+			"env": redactCatalogValues(server.Env), "args": redactCatalogArgs(server.Args),
+		})
+	}
 	jsonResult, err := json.Marshal(map[string]interface{}{
-		"servers": servers,
-		"total":   len(servers),
+		"servers": visible,
+		"total":   len(visible),
 	})
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize quarantined upstreams: %v", err)), nil
@@ -3546,7 +3558,7 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 			"quarantined": quarantined,
 		}
 		if url != "" {
-			newValues["url"] = url
+			newValues["url"] = redactCatalogURL(url)
 		}
 		if command != "" {
 			newValues["command"] = command
@@ -3585,7 +3597,7 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		"added":              true,
 		"status":             "configured",
 		"connection_status":  connectionStatus,
-		"connection_message": connectionMessage,
+		"connection_message": catalogConnectionMessage(connectionStatus, connectionMessage),
 		"quarantined":        quarantined,
 	}
 
@@ -3763,7 +3775,7 @@ func (p *MCPProxyServer) handleUpdateUpstream(ctx context.Context, request mcp.C
 		"updated":            true,
 		"enabled":            mergedServer.Enabled,
 		"connection_status":  connectionStatus,
-		"connection_message": connectionMessage,
+		"connection_message": catalogConnectionMessage(connectionStatus, connectionMessage),
 	}
 
 	// Include diff in response for LLM transparency (T4.3)
@@ -4275,11 +4287,14 @@ func (p *MCPProxyServer) handleTailLog(_ context.Context, request mcp.CallToolRe
 			logConfig = cfg.Logging
 		}
 	}
+	if logConfig == nil {
+		logConfig = &config.LogConfig{}
+	}
 
 	// Read log tail
 	logLines, err := logs.ReadUpstreamServerLogTail(logConfig, name, lines)
 	if err != nil {
-		return mcp.NewToolResultError(fmt.Sprintf("Failed to read log for server '%s': %v", name, err)), nil
+		return mcp.NewToolResultError("Failed to read upstream log; details withheld from MCP"), nil
 	}
 
 	// Prepare response
@@ -4287,7 +4302,8 @@ func (p *MCPProxyServer) handleTailLog(_ context.Context, request mcp.CallToolRe
 		"server_name":     name,
 		"lines_requested": lines,
 		"lines_returned":  len(logLines),
-		"log_lines":       logLines,
+		"log_lines":       redactCatalogArgs(logLines),
+		"redaction_note":  "Log contents are withheld from MCP; use the protected local logs for diagnostics.",
 		"server_status": map[string]interface{}{
 			"enabled":     serverConfig.Enabled,
 			"quarantined": serverConfig.Quarantined,
@@ -4297,6 +4313,9 @@ func (p *MCPProxyServer) handleTailLog(_ context.Context, request mcp.CallToolRe
 	// Add connection status if available
 	if client, exists := p.upstreamManager.GetClient(name); exists {
 		connectionStatus := client.GetConnectionStatus()
+		if value, ok := connectionStatus["last_error"].(string); ok {
+			connectionStatus["last_error"] = catalogError(value)
+		}
 		result["connection_status"] = connectionStatus
 	}
 
