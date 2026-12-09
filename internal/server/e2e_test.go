@@ -961,7 +961,7 @@ func TestE2E_AddUpstreamServerCommand(t *testing.T) {
 
 					// Verify environment variables
 					if envVars, ok := serverMap["env"].(map[string]interface{}); ok {
-						assert.Equal(t, "test_value_123", envVars["TEST_KEY"])
+						assert.Equal(t, "[redacted]", envVars["TEST_KEY"])
 					}
 					break
 				}
@@ -969,6 +969,10 @@ func TestE2E_AddUpstreamServerCommand(t *testing.T) {
 		}
 		assert.True(t, found, "test-command-server should be found in the list")
 	}
+	stored, err := env.proxyServer.runtime.StorageManager().GetUpstreamServer("test-command-server")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.True(t, stored.Env["TEST_KEY"] == "test_value_123", "stored environment value must remain unchanged")
 
 	// Test removal of the server
 	removeRequest := mcp.CallToolRequest{}

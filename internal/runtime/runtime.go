@@ -31,6 +31,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/truncate"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/updatecheck"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
@@ -1008,16 +1009,7 @@ func (r *Runtime) ReplayToolCall(id string, arguments map[string]interface{}) (*
 		ConfigPath: r.cfgPath,
 	}
 
-	if callErr != nil {
-		newCall.Error = callErr.Error()
-	} else {
-		newCall.Response = result
-	}
-
-	// Store the new tool call
-	if err := r.storageManager.RecordToolCall(newCall); err != nil {
-		r.logger.Warn("Failed to record replayed tool call", zap.Error(err))
-	}
+	r.recordReplayResult(newCall, result, callErr)
 
 	// Convert to contract type
 	return &contracts.ToolCallRecord{
@@ -1034,6 +1026,18 @@ func (r *Runtime) ReplayToolCall(id string, arguments map[string]interface{}) (*
 		RequestID:   newCall.RequestID,
 		Annotations: convertToolAnnotations(newCall.Annotations),
 	}, nil
+}
+
+// recordReplayResult stores only the safe classification of a failed upstream call.
+func (r *Runtime) recordReplayResult(call *storage.ToolCallRecord, result interface{}, callErr error) {
+	if callErr != nil {
+		call.Error = transport.ClassifyUpstreamError(callErr).Message()
+	} else {
+		call.Response = result
+	}
+	if err := r.storageManager.RecordToolCall(call); err != nil {
+		r.logger.Warn("Failed to record replayed tool call", zap.Error(err))
+	}
 }
 
 // GetToolCallsBySession returns tool calls filtered by session ID

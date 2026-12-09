@@ -1,14 +1,34 @@
 package runtime
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
+
+func TestReplayResultStoresSafeError(t *testing.T) {
+	rt := newTestRuntime(t)
+	const canary = "synthetic-replay-secret-193"
+	call := &storage.ToolCallRecord{ID: "replay", ServerID: "test", Timestamp: time.Now()}
+	rt.recordReplayResult(call, nil, errors.New("request failed with status 502: "+canary))
+	if strings.Contains(call.Error, canary) || !strings.Contains(call.Error, "502") {
+		t.Fatal("replay result leaked fixture or lost status")
+	}
+	records, err := rt.storageManager.GetServerToolCalls("test", 10)
+	if err != nil || len(records) != 1 {
+		t.Fatal("replayed result was not stored")
+	}
+	if strings.Contains(records[0].Error, canary) || !strings.Contains(records[0].Error, "502") {
+		t.Fatal("replay history leaked fixture or lost status")
+	}
+}
 
 func newTestRuntime(t *testing.T) *Runtime {
 	t.Helper()

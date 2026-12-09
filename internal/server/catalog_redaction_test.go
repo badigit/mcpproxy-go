@@ -12,8 +12,39 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/registries"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
+
+func TestRegistrySearchErrorDoesNotExposeEndpoint(t *testing.T) {
+	const canary = "synthetic-registry-secret-782"
+	previous := registries.ListRegistries()
+	restore := &config.Config{Registries: make([]config.RegistryEntry, len(previous))}
+	for i, r := range previous {
+		restore.Registries[i] = config.RegistryEntry{ID: r.ID, Name: r.Name, Description: r.Description, URL: r.URL, ServersURL: r.ServersURL, Tags: r.Tags, Protocol: r.Protocol, Count: r.Count}
+	}
+	t.Cleanup(func() { registries.SetRegistriesFromConfig(restore) })
+	registries.SetRegistriesFromConfig(&config.Config{Registries: []config.RegistryEntry{{ID: "synthetic", Name: "synthetic", ServersURL: "http://127.0.0.1:0/?token=" + canary}}})
+	proxy := createTestMCPProxyServer(t)
+	core, logs := observer.New(zap.DebugLevel)
+	proxy.logger = zap.New(core)
+	request := mcp.CallToolRequest{}
+	request.Params.Arguments = map[string]interface{}{"registry": "synthetic"}
+	result, err := proxy.handleSearchServers(context.Background(), request)
+	if err != nil || result == nil || !result.IsError {
+		t.Fatal("expected a registry search error")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(encoded), canary) {
+		t.Fatal("registry search result exposed the synthetic endpoint")
+	}
+	encoded, err = json.Marshal(logs.All())
+	if err != nil || strings.Contains(string(encoded), canary) {
+		t.Fatal("registry search logs exposed the synthetic endpoint")
+	}
+}
 
 func TestCatalogRedactsOpaqueCredentials(t *testing.T) {
 	proxy := createTestMCPProxyServer(t)

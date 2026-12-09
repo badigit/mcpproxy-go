@@ -37,7 +37,7 @@ func TestBuildDisconnectedServers(t *testing.T) {
 				Connected: false,
 				State:     "error",
 				ToolCount: 41,
-				LastError: "dial tcp 127.0.0.1:9002: connect: connection refused",
+				LastError: "synthetic-secret-canary",
 			},
 			// Operator disabled it — intentionally hidden.
 			"old-server": {
@@ -66,7 +66,8 @@ func TestBuildDisconnectedServers(t *testing.T) {
 	assert.Equal(t, "task_reporter", entry["server"])
 	assert.Equal(t, "error", entry["state"])
 	assert.Equal(t, 41, entry["tool_count"], "last-known tool count must survive disconnection")
-	assert.Contains(t, entry["last_error"], "connection refused")
+	assert.Equal(t, catalogError("synthetic-secret-canary"), entry["last_error"])
+	assert.NotContains(t, entry["last_error"], "synthetic-secret-canary")
 }
 
 // TestBuildDisconnectedServers_NilSnapshot guards the handler path where the

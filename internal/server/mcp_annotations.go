@@ -54,7 +54,7 @@ func buildDisconnectedServers(snapshot *stateview.ServerStatusSnapshot) []map[st
 			entry["tool_count"] = server.ToolCount
 		}
 		if server.LastError != "" {
-			entry["last_error"] = server.LastError
+			entry["last_error"] = catalogError(server.LastError)
 		}
 		offline = append(offline, entry)
 	}

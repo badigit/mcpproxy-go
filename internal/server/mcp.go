@@ -843,13 +843,14 @@ func (p *MCPProxyServer) handleSearchServers(ctx context.Context, request mcp.Ca
 	// Search for servers
 	servers, err := registries.SearchServers(ctx, registry, tag, search, limit, guesser)
 	if err != nil {
+		safeError := transport.ClassifyUpstreamError(err).Message()
 		p.logger.Error("Registry search failed",
 			zap.String("registry", registry),
 			zap.String("search", search),
 			zap.String("tag", tag),
-			zap.Error(err))
-		p.emitActivityInternalToolCall("search_servers", "", "", "", sessionID, requestID, "error", err.Error(), time.Since(startTime).Milliseconds(), args, nil, nil, "")
-		return mcp.NewToolResultError(fmt.Sprintf("Search failed: %v", err)), nil
+			zap.String("error", safeError))
+		p.emitActivityInternalToolCall("search_servers", "", "", "", sessionID, requestID, "error", safeError, time.Since(startTime).Milliseconds(), args, nil, nil, "")
+		return mcp.NewToolResultError("Search failed: " + safeError), nil
 	}
 
 	// Format response
