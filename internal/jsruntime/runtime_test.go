@@ -2,9 +2,26 @@ package jsruntime
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestUpstreamErrorIsRedactedFromJSAndRecords(t *testing.T) {
+	const canary = "synthetic-js-upstream-secret-299"
+	caller := newMockToolCaller()
+	caller.errors["s:t"] = errors.New("request failed with status 502: " + canary)
+	result := Execute(context.Background(), caller, `call_tool("s", "t", {})`, ExecutionOptions{})
+	encoded, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(encoded), canary) {
+		t.Fatal("JS response or tool call record disclosed fixture")
+	}
+	if !strings.Contains(string(encoded), "502") || !strings.Contains(string(encoded), "verify its outcome") {
+		t.Fatal("JS response lost actionable error classification")
+	}
+}
 
 // mockToolCaller implements ToolCaller for testing
 type mockToolCaller struct {

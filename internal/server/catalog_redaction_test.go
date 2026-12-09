@@ -6,7 +6,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	mcptransport "github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
@@ -72,6 +74,36 @@ func TestTransportErrorsAndConnectionStatusDoNotDiscloseCredentials(t *testing.T
 	encoded, err := json.Marshal(redactConnectionStatus(map[string]interface{}{"state": "error", "last_error": canary, "unexpected": canary}))
 	if err != nil || strings.Contains(string(encoded), canary) || !strings.Contains(string(encoded), `"state":"error"`) {
 		t.Fatal("connection status exposed fixture credentials or lost state")
+	}
+}
+
+func TestDetailedErrorRealSDKForms(t *testing.T) {
+	proxy := createTestMCPProxyServer(t)
+	const canary = "synthetic-sdk-error-secret-589"
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{errors.New("request failed with status 502: " + canary), "502"},
+		{mcptransport.ErrUnauthorized, "401"},
+		{(&mcp.JSONRPCErrorDetails{Code: mcp.INVALID_PARAMS, Message: canary}).AsError(), "-32602"},
+	}
+	for _, tc := range cases {
+		result := proxy.createDetailedErrorResponse(tc.err, "example", "lookup")
+		encoded, err := json.Marshal(result)
+		if err != nil || !result.IsError || strings.Contains(string(encoded), canary) || !strings.Contains(string(encoded), tc.want) {
+			t.Fatal("SDK error leaked or lost classification")
+		}
+	}
+}
+
+func TestNestedCallRecordRedactsUpstreamError(t *testing.T) {
+	const canary = "synthetic-nested-call-secret-877"
+	caller := &upstreamToolCaller{}
+	caller.recordToolCall("example", "lookup", time.Now(), time.Second, false, errors.New("request failed with status 502: "+canary))
+	encoded, err := json.Marshal(caller.getToolCalls())
+	if err != nil || strings.Contains(string(encoded), canary) || !strings.Contains(string(encoded), "502") {
+		t.Fatal("nested call record leaked or lost status")
 	}
 }
 

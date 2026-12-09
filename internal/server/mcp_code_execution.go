@@ -11,6 +11,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/jsruntime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -454,7 +455,7 @@ func (u *upstreamToolCaller) recordToolCall(serverName, toolName string, startTi
 	}
 
 	if err != nil {
-		record.Error = err.Error()
+		record.Error = transport.ClassifyUpstreamError(err).Message()
 	}
 
 	u.toolCalls = append(u.toolCalls, record)
@@ -562,7 +563,7 @@ func (u *upstreamToolCaller) storeToolCallInHistory(serverName, toolName string,
 	}
 
 	if callErr != nil {
-		record.Error = callErr.Error()
+		record.Error = transport.ClassifyUpstreamError(callErr).Message()
 	}
 
 	// Store in database

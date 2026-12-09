@@ -15,6 +15,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 const (
@@ -169,8 +170,8 @@ func (p *MCPProxyServer) makeDirectModeHandler(serverName, toolName string, anno
 
 		if err != nil {
 			// Emit error activity
-			p.emitActivityToolCallCompleted(serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), durationMs, enrichedArgs, "", false, "", nil, directContentTrust)
-			return mcp.NewToolResultError(fmt.Sprintf("Error calling %s:%s: %v", serverName, toolName, err)), nil
+			p.emitActivityToolCallCompleted(serverName, toolName, sessionID, requestID, "mcp", "error", transport.ClassifyUpstreamError(err).Message(), durationMs, enrichedArgs, "", false, "", nil, directContentTrust)
+			return p.createDetailedErrorResponse(err, serverName, toolName), nil
 		}
 
 		// Determine tool variant for activity logging

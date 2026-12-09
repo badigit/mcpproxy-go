@@ -8,6 +8,7 @@ import (
 
 	"github.com/dop251/goja"
 	"github.com/google/uuid"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // ExecutionOptions contains optional parameters for JavaScript execution
@@ -362,14 +363,15 @@ func (ec *ExecutionContext) makeCallToolFunction(vm *goja.Runtime) func(goja.Fun
 		if err != nil {
 			// Tool call failed
 			record.Success = false
-			record.ErrorDetail = err.Error()
+			safeError := transport.ClassifyUpstreamError(err).Message()
+			record.ErrorDetail = safeError
 			ec.ToolCalls = append(ec.ToolCalls, record)
 
 			return vm.ToValue(map[string]interface{}{
 				"ok": false,
 				"error": map[string]interface{}{
 					"code":    "UPSTREAM_ERROR",
-					"message": err.Error(),
+					"message": safeError,
 				},
 			})
 		}

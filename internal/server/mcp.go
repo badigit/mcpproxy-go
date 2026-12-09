@@ -1748,7 +1748,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		zap.String("tool_name", toolName),
 		zap.String("tool_variant", toolVariant),
 		zap.Duration("duration", duration),
-		zap.Error(err))
+		zap.Bool("success", err == nil))
 
 	// Count tokens for request and response
 	var tokenMetrics *storage.TokenMetrics
@@ -2135,7 +2135,7 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 	p.logger.Debug("handleCallTool: upstream call completed",
 		zap.String("tool_name", toolName),
 		zap.Duration("duration", duration),
-		zap.Error(err))
+		zap.Bool("success", err == nil))
 
 	// Count tokens for request and response
 	var tokenMetrics *storage.TokenMetrics
@@ -4332,7 +4332,8 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 	if errors.As(err, &httpErr) {
 		// We have HTTP error details
 		errorDetails := map[string]interface{}{
-			"error": "Upstream HTTP request failed; response details withheld from MCP",
+			"error":        "Upstream HTTP request failed; response details withheld from MCP",
+			"retry_safety": "Before retrying a write, verify its outcome or use an idempotency key.",
 			"http_details": map[string]interface{}{
 				"status_code": httpErr.StatusCode,
 				"server_url":  redactCatalogURL(httpErr.URL),
@@ -4347,8 +4348,9 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 	if errors.As(err, &jsonRPCErr) {
 		// We have JSON-RPC error details
 		errorDetails := map[string]interface{}{
-			"error":      "Upstream JSON-RPC request failed; response details withheld from MCP",
-			"error_code": jsonRPCErr.Code,
+			"error":        "Upstream JSON-RPC request failed; response details withheld from MCP",
+			"error_code":   jsonRPCErr.Code,
+			"retry_safety": "Before retrying a write, verify its outcome or use an idempotency key.",
 		}
 
 		if jsonRPCErr.HTTPError != nil {
@@ -4365,19 +4367,24 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 
 	// Extract status codes and helpful info from error message for enhanced responses
 	errStr := err.Error()
-	if strings.Contains(errStr, "status code") || strings.Contains(errStr, "HTTP") {
+	classification := transport.ClassifyUpstreamError(err)
+	if classification.HTTPStatus != 0 || classification.RPCCode != nil {
 		// Try to extract HTTP status code for troubleshooting advice
-		statusCode := p.extractStatusCodeFromError(errStr)
+		statusCode := classification.HTTPStatus
 
 		errorDetails := map[string]interface{}{
-			"error":       "Upstream request failed; details withheld from MCP",
-			"server_name": serverName,
-			"tool_name":   toolName,
+			"error":        "Upstream request failed; details withheld from MCP",
+			"server_name":  serverName,
+			"tool_name":    toolName,
+			"retry_safety": "Before retrying a write, verify its outcome or use an idempotency key.",
 		}
 
 		if statusCode > 0 {
 			errorDetails["http_status"] = statusCode
 			errorDetails["troubleshooting"] = p.generateTroubleshootingAdvice(statusCode, errStr)
+		}
+		if classification.RPCCode != nil {
+			errorDetails["error_code"] = *classification.RPCCode
 		}
 
 		jsonResponse, _ := json.Marshal(errorDetails)
@@ -4390,6 +4397,7 @@ func (p *MCPProxyServer) createDetailedErrorResponse(err error, serverName, tool
 		"server_name":     serverName,
 		"tool_name":       toolName,
 		"troubleshooting": "Check server configuration, connectivity, and authentication credentials",
+		"retry_safety":    "Before retrying a write, verify its outcome or use an idempotency key.",
 	}
 
 	jsonResponse, _ := json.Marshal(errorDetails)
