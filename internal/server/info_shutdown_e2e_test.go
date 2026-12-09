@@ -46,7 +46,7 @@ func TestInfoEndpoint(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte(minimalConfig), 0600))
 
 	// Find available port
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
@@ -73,7 +73,11 @@ func TestInfoEndpoint(t *testing.T) {
 	require.NoError(t, cmd.Start(), "Failed to start server")
 	defer func() {
 		if cmd.Process != nil {
-			cmd.Process.Signal(syscall.SIGTERM)
+			if runtime.GOOS == "windows" {
+				cmd.Process.Kill()
+			} else {
+				cmd.Process.Signal(syscall.SIGTERM)
+			}
 			cmd.Wait()
 		}
 	}()
@@ -170,7 +174,7 @@ func TestGracefulShutdownNoPanic(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte(minimalConfig), 0600))
 
 	// Find available port
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
@@ -291,7 +295,11 @@ func TestSocketInfoEndpoint(t *testing.T) {
 	require.NoError(t, cmd.Start(), "Failed to start server")
 	defer func() {
 		if cmd.Process != nil {
-			cmd.Process.Signal(syscall.SIGTERM)
+			if runtime.GOOS == "windows" {
+				cmd.Process.Kill()
+			} else {
+				cmd.Process.Signal(syscall.SIGTERM)
+			}
 			cmd.Wait()
 		}
 	}()
