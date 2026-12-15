@@ -239,9 +239,13 @@ func DeriveCallWith(annotations *config.ToolAnnotations) string {
 
 // IsDeclaredReadOnly reports whether the server explicitly declared the tool
 // read-only (readOnlyHint=true). Absent hints are not a declaration: per the MCP
-// spec readOnlyHint defaults to false.
+// spec readOnlyHint defaults to false. Contradictory hints (destructiveHint=true
+// too) resolve to destructive, matching DeriveCallWith.
 func IsDeclaredReadOnly(annotations *config.ToolAnnotations) bool {
-	return annotations != nil && annotations.ReadOnlyHint != nil && *annotations.ReadOnlyHint
+	if annotations == nil || annotations.ReadOnlyHint == nil || !*annotations.ReadOnlyHint {
+		return false
+	}
+	return annotations.DestructiveHint == nil || !*annotations.DestructiveHint
 }
 
 // readVerbs are tool-name prefixes/verbs that indicate a read-only operation.

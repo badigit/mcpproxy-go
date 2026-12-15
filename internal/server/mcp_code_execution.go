@@ -614,6 +614,7 @@ func (p *MCPProxyServer) lookupToolPermission(serverName, toolName string) strin
 		}
 	}
 
-	// Default to read (safest)
-	return contracts.OperationTypeRead
+	// Tool not found in StateView or index: no read-only declaration, so require
+	// at least write (a read token must not reach an unknown tool, p0be.20).
+	return contracts.ToolVariantToOperationType[contracts.DeriveCallWith(nil)]
 }

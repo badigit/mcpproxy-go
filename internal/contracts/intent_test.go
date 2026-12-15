@@ -663,3 +663,17 @@ func TestClassifyOperationByName(t *testing.T) {
 		})
 	}
 }
+
+// Contradictory hints resolve to destructive: call_tool_read is rejected even in
+// non-strict mode (p0be.20 review).
+func TestIsDeclaredReadOnly_ContradictoryHints(t *testing.T) {
+	trueVal := true
+	both := &config.ToolAnnotations{ReadOnlyHint: &trueVal, DestructiveHint: &trueVal}
+	if IsDeclaredReadOnly(both) {
+		t.Fatal("readOnlyHint=true with destructiveHint=true must not count as read-only")
+	}
+	intent := IntentDeclaration{OperationType: OperationTypeRead}
+	if err := intent.ValidateAgainstServerAnnotations(ToolVariantRead, "s:t", both, false); err == nil || err.Code != IntentErrorCodeReadNotDeclared {
+		t.Fatalf("want READ_NOT_DECLARED, got %v", err)
+	}
+}

@@ -1388,6 +1388,18 @@ func isSelfHealableBuiltin(name string) bool {
 	}
 }
 
+// isReadOnlyBuiltin reports whether a self-healable built-in is safe to reach
+// through call_tool_read. code_execution, upstream_servers and quarantine_security
+// can mutate state, so call_tool_read must not dispatch them (p0be.20).
+func isReadOnlyBuiltin(name string) bool {
+	switch name {
+	case operationRetrieveTools, "list_registries", "search_servers", "read_cache", "doctor":
+		return true
+	default:
+		return false
+	}
+}
+
 // dispatchBuiltinTool routes a request to the matching built-in handler by name.
 // Shared by the self-heal path so server-prefixed built-in calls reach the same
 // handlers as direct invocations.
@@ -1548,7 +1560,8 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// is not a connected upstream and the suffix names a built-in tool, drop the prefix
 	// and run the built-in with the nested args.
 	// See docs/bugs/retrieve-tools-self-prefix-via-call-tool-read.md
-	if _, isUpstream := p.upstreamManager.GetClient(serverName); !isUpstream && isSelfHealableBuiltin(actualToolName) {
+	if _, isUpstream := p.upstreamManager.GetClient(serverName); !isUpstream && isSelfHealableBuiltin(actualToolName) &&
+		(toolVariant != contracts.ToolVariantRead || isReadOnlyBuiltin(actualToolName)) {
 		p.logger.Warn("handleCallToolVariant: self-healing server-prefixed built-in tool",
 			zap.String("requested_name", toolName),
 			zap.String("builtin_tool", actualToolName),
