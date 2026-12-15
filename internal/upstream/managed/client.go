@@ -2,9 +2,11 @@ package managed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -38,6 +40,10 @@ type Client struct {
 	listToolsMu         sync.Mutex
 	listToolsInProgress bool
 	listToolsCancel     context.CancelFunc
+
+	// healthTimeouts counts consecutive health checks that hit their own
+	// deadline. Only performHealthCheck (one monitoring goroutine) touches it.
+	healthTimeouts atomic.Int32
 
 	// Connect cancellation - allows Disconnect() to cancel an in-flight Connect()
 	// without waiting for mc.mu (which Connect holds during the entire OAuth flow)
@@ -223,6 +229,7 @@ func (mc *Client) Connect(ctx context.Context) error {
 
 	// Transition to ready state only if not already ready
 	if mc.StateManager.GetState() != types.StateReady {
+		mc.healthTimeouts.Store(0) // new connection: old timeouts say nothing about it
 		mc.StateManager.TransitionTo(types.StateReady)
 	}
 
@@ -480,8 +487,10 @@ func (mc *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error)
 			zap.String("server", mc.Config.Name),
 			zap.Error(err))
 
-		// Check if it's a connection error and update state
-		if mc.isConnectionError(err) {
+		// Check if it's a connection error and update state. A deadline or cancel of
+		// our own context (caller gave up, 30s cap) says nothing about the connection;
+		// the health check decides after repeated timeouts (p0be.19).
+		if mc.listToolsMarksError(listCtx, err) {
 			mc.logger.Warn("Connection error detected during ListTools, updating server state",
 				zap.String("server", mc.Config.Name),
 				zap.Error(err))
@@ -663,6 +672,53 @@ func (mc *Client) stopBackgroundMonitoring() {
 	mc.stopMonitoring = make(chan struct{})
 }
 
+// healthCheckTimeoutStrikes is how many consecutive health checks must hit their
+// own deadline before the upstream is marked Error (with a 30s tick: ~1.5 min of
+// an unresponsive tools/list).
+const healthCheckTimeoutStrikes = 3
+
+// ownContextEnd reports whether err is just the end of our own context:
+// context.DeadlineExceeded (our timeout), context.Canceled (caller or
+// disconnect), or nil when err is a real transport failure — including one that
+// happened to coincide with the context ending.
+func ownContextEnd(ctx context.Context, err error) error {
+	ctxErr := ctx.Err()
+	if ctxErr == nil || err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		strings.Contains(msg, "context deadline exceeded") || strings.Contains(msg, "context canceled") {
+		return ctxErr
+	}
+	return nil
+}
+
+// listToolsMarksError decides whether a failed tools/list outside the health
+// check marks the upstream Error. The end of our own context is not proof of a
+// dead connection (p0be.19), except for Docker servers: the health check skips
+// them, so this path stays their only hang detector.
+func (mc *Client) listToolsMarksError(listCtx context.Context, err error) bool {
+	if !mc.isConnectionError(err) {
+		return false
+	}
+	if ownContextEnd(listCtx, err) == nil {
+		return true
+	}
+	return mc.isDockerServer()
+}
+
+// noteHealthTimeout records a health check that hit its own deadline and reports
+// whether the streak reached healthCheckTimeoutStrikes (the streak then restarts).
+func (mc *Client) noteHealthTimeout() (int32, bool) {
+	n := mc.healthTimeouts.Add(1)
+	if n < healthCheckTimeoutStrikes {
+		return n, false
+	}
+	mc.healthTimeouts.Store(0)
+	return n, true
+}
+
 // backgroundHealthCheck performs periodic health checks
 func (mc *Client) backgroundHealthCheck() {
 	ticker := time.NewTicker(30 * time.Second)
@@ -759,6 +815,30 @@ func (mc *Client) performHealthCheck() {
 	_, err := mc.coreClient.ListTools(listCtx)
 
 	if err != nil {
+		// Our own 5s deadline is not proof of a dead connection: a slow tools/list
+		// flipped healthy upstreams to Error for seconds and dropped their tools
+		// from retrieve_tools (p0be.19). Mark Error only after repeated timeouts.
+		switch ownContextEnd(listCtx, err) {
+		case context.Canceled:
+			// Disconnect/reconnect cancelled the check: its result is stale.
+			return
+		case context.DeadlineExceeded:
+			n, markError := mc.noteHealthTimeout()
+			if !markError {
+				mc.logger.Debug("Health check hit its own deadline, not marking as error yet",
+					zap.String("server", mc.Config.Name),
+					zap.Int32("consecutive_timeouts", n),
+					zap.Error(err))
+				return
+			}
+			mc.logger.Warn("Health check timed out repeatedly, marking as error",
+				zap.String("server", mc.Config.Name),
+				zap.Int32("consecutive_timeouts", n),
+				zap.Error(err))
+			mc.StateManager.SetError(err)
+			return
+		}
+		mc.healthTimeouts.Store(0)
 		// Only mark as error if it's a real connection issue, not timeout during high activity
 		if mc.isConnectionError(err) {
 			mc.logger.Warn("Health check failed with connection error, marking as error",
@@ -773,6 +853,7 @@ func (mc *Client) performHealthCheck() {
 		return
 	}
 
+	mc.healthTimeouts.Store(0)
 	mc.logger.Debug("Health check passed successfully",
 		zap.String("server", mc.Config.Name))
 }
@@ -1251,8 +1332,8 @@ func (mc *Client) GetCachedToolCount(ctx context.Context) (int, error) {
 			zap.Error(err),
 			zap.Int("cached_count", cachedCount))
 
-		// Check if it's a connection error and update state
-		if mc.isConnectionError(err) {
+		// Check if it's a connection error and update state (own deadline excluded, p0be.19)
+		if mc.listToolsMarksError(listCtx, err) {
 			mc.StateManager.SetError(err)
 		}
 
