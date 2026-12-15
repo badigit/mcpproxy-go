@@ -250,14 +250,40 @@ func TestMCPProxyServer_validateIntentAgainstServer(t *testing.T) {
 		wantErr     bool
 	}{
 		{
-			name:   "no annotations - allowed",
-			strict: true,
+			name:   "read without annotations - rejected even non-strict (p0be.20: github:create_issue)",
+			strict: false,
+			intent: &contracts.IntentDeclaration{
+				OperationType: contracts.OperationTypeRead,
+			},
+			toolVariant: contracts.ToolVariantRead,
+			serverName:  "github",
+			toolName:    "create_issue",
+			annotations: nil,
+			wantErr:     true,
+		},
+		{
+			name:   "read on declared read-only tool - allowed non-strict",
+			strict: false,
 			intent: &contracts.IntentDeclaration{
 				OperationType: contracts.OperationTypeRead,
 			},
 			toolVariant: contracts.ToolVariantRead,
 			serverName:  "github",
 			toolName:    "get_user",
+			annotations: &config.ToolAnnotations{
+				ReadOnlyHint: &trueVal,
+			},
+			wantErr: false,
+		},
+		{
+			name:   "write without annotations - allowed",
+			strict: true,
+			intent: &contracts.IntentDeclaration{
+				OperationType: contracts.OperationTypeWrite,
+			},
+			toolVariant: contracts.ToolVariantWrite,
+			serverName:  "github",
+			toolName:    "create_issue",
 			annotations: nil,
 			wantErr:     false,
 		},
@@ -276,7 +302,7 @@ func TestMCPProxyServer_validateIntentAgainstServer(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:   "read on destructive tool - non-strict allows",
+			name:   "read on destructive tool - non-strict rejects (no read-only declaration)",
 			strict: false,
 			intent: &contracts.IntentDeclaration{
 				OperationType: contracts.OperationTypeRead,
@@ -287,7 +313,7 @@ func TestMCPProxyServer_validateIntentAgainstServer(t *testing.T) {
 			annotations: &config.ToolAnnotations{
 				DestructiveHint: &trueVal,
 			},
-			wantErr: false,
+			wantErr: true,
 		},
 		{
 			name:   "destructive on destructive tool - always allowed",

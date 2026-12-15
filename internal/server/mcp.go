@@ -424,7 +424,7 @@ func buildCallToolVariantTool(variant string) mcp.Tool {
 
 	switch variant {
 	case contracts.ToolVariantRead:
-		description = "Execute a read-only upstream tool. Pass the exact 'server:tool' name from retrieve_tools results. For data retrieval operations without side effects. This is the DEFAULT choice when unsure."
+		description = "Execute a read-only upstream tool. Pass the exact 'server:tool' name from retrieve_tools results. Accepts only tools whose server declared readOnlyHint=true (call_with=call_tool_read in retrieve_tools); any other tool is rejected — use call_tool_write or call_tool_destructive."
 		title = "Call Tool (Read)"
 		nameExample = "github:get_user"
 		sensitivityDesc = "Classify data being accessed: public, internal, private, or unknown. Helps track sensitive data access patterns."
@@ -1224,7 +1224,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 				mcpTool["domain"] = domain
 			}
 		} else {
-			mcpTool["call_with"] = contracts.ToolVariantRead // Default to read - safest option
+			mcpTool["call_with"] = contracts.DeriveCallWith(nil) // Unknown server: no read-only declaration
 		}
 
 		// Add usage statistics if requested
@@ -1249,8 +1249,8 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	default:
 		// Default instructions for retrieve_tools mode and backward-compatible callers
 		usageInstructions = "TOOL SELECTION GUIDE: Check the 'call_with' field for each tool, then use the matching tool variant. " +
-			"DECISION RULES BY TOOL NAME: " +
-			"(1) READ (call_tool_read): search, query, list, get, fetch, find, check, view, read, show, describe, lookup, retrieve, browse, explore, discover, scan, inspect, analyze, examine, validate, verify. DEFAULT choice when unsure. " +
+			"DECISION RULES (when call_with is absent, by tool name): " +
+			"(1) READ (call_tool_read): only tools whose server declared readOnlyHint=true (call_with=call_tool_read); call_tool_read rejects any other tool. " +
 			"(2) WRITE (call_tool_write): create, update, modify, add, set, send, edit, change, write, post, put, patch, insert, upload, submit, assign, configure, enable, register, subscribe, publish, move, copy, rename, merge. " +
 			"(3) DESTRUCTIVE (call_tool_destructive): delete, remove, drop, revoke, disable, destroy, purge, reset, clear, unsubscribe, cancel, terminate, close, archive, ban, block, disconnect, kill, wipe, truncate, force, hard. " +
 			"INTENT TRACKING: Always provide intent_reason (why you're calling this tool) and intent_data_sensitivity (public/internal/private/unknown) to enable activity auditing."
@@ -4711,7 +4711,7 @@ func (p *MCPProxyServer) validateIntentAgainstServer(
 
 	// Validate against server annotations
 	if err := intent.ValidateAgainstServerAnnotations(toolVariant, fmt.Sprintf("%s:%s", serverName, toolName), annotations, strict); err != nil {
-		if strict {
+		if strict || err.Code == contracts.IntentErrorCodeReadNotDeclared {
 			return mcp.NewToolResultError(err.Message)
 		}
 		// Non-strict mode: log warning but allow call

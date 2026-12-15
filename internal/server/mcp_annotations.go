@@ -167,10 +167,7 @@ type annotatedSearchResult struct {
 // Returns only the results that pass all active filters.
 //
 // Filter semantics (per MCP spec, nil hints default to most permissive):
-//   - readOnlyOnly: keep tools with readOnlyHint=true (explicit). When readOnlyHint
-//     is ABSENT, fall back to the verb-based READ classification used to compute
-//     call_with (search/read/list/get/... => read). Only tools explicitly annotated
-//     readOnlyHint=false, or classified write/destructive by name, are excluded.
+//   - readOnlyOnly: keep only tools with explicit readOnlyHint=true.
 //   - excludeDestructive: exclude tools with destructiveHint=true or nil
 //   - excludeOpenWorld: exclude tools with openWorldHint=true or nil
 func filterByAnnotations(tools []annotatedSearchResult, readOnlyOnly, excludeDestructive, excludeOpenWorld bool) []annotatedSearchResult {
@@ -221,28 +218,10 @@ func shouldExclude(toolName string, annotations *config.ToolAnnotations, readOnl
 }
 
 // isReadOnlyForFilter decides whether a tool qualifies as read-only for the
-// read_only_only discovery filter.
-//
-//   - Explicit readOnlyHint=true  => read-only (keep).
-//   - Explicit readOnlyHint=false => NOT read-only (exclude), regardless of name.
-//   - readOnlyHint absent (nil annotations, or annotations without the hint) =>
-//     fall back to the verb-based name classifier (the same one behind call_with).
-//     Only names classified as read are kept; write/destructive names are excluded.
-//
-// This resolves the inconsistency where retrieve_tools recommended call_tool_read
-// for an unannotated tool yet read_only_only dropped that very tool (Bug:
-// retrieve-tools-read-only-filter-drops-unannotated-tools).
-func isReadOnlyForFilter(toolName string, annotations *config.ToolAnnotations) bool {
-	if annotations != nil && annotations.ReadOnlyHint != nil {
-		// Server provided an explicit hint — trust it.
-		return *annotations.ReadOnlyHint
-	}
-	// No explicit readOnlyHint. An explicit destructiveHint=true still means the
-	// tool mutates state, so it is not read-only regardless of its name.
-	if annotations != nil && annotations.DestructiveHint != nil && *annotations.DestructiveHint {
-		return false
-	}
-	// Otherwise defer to verb-based classification (the same heuristic behind
-	// call_with): only names classified as read qualify as read-only.
-	return contracts.ClassifyOperationByName(toolName) == contracts.OperationTypeRead
+// read_only_only discovery filter: only an explicit readOnlyHint=true counts,
+// the same rule call_tool_read enforces. A name-based guess (create_issue looks
+// like a write, but edo_request_signature does not) is not a promise from the
+// server, so unannotated tools are excluded rather than offered as reads.
+func isReadOnlyForFilter(_ string, annotations *config.ToolAnnotations) bool {
+	return contracts.IsDeclaredReadOnly(annotations)
 }

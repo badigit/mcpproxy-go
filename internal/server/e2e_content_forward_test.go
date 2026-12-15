@@ -39,6 +39,7 @@ func (env *TestEnvironment) CreateMockImageServer(name string) *MockUpstreamServ
 	tool := mcp.Tool{
 		Name:        "get_image",
 		Description: "Returns a tiny test image with a text caption and an audio snippet",
+		Annotations: mcp.ToolAnnotation{ReadOnlyHint: mcp.ToBoolPtr(true)}, // call_tool_read requires a read-only declaration
 		InputSchema: mcp.ToolInputSchema{
 			Type:       "object",
 			Properties: map[string]interface{}{},

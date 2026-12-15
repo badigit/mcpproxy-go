@@ -90,6 +90,9 @@ const (
 	IntentErrorCodeServerMismatch       = "SERVER_MISMATCH"
 	IntentErrorCodeInvalidSensitivity   = "INVALID_SENSITIVITY"
 	IntentErrorCodeReasonTooLong        = "REASON_TOO_LONG"
+	// IntentErrorCodeReadNotDeclared: call_tool_read on a tool without readOnlyHint=true.
+	// Always enforced, independent of strict server validation.
+	IntentErrorCodeReadNotDeclared = "READ_NOT_DECLARED"
 )
 
 // Error implements the error interface
@@ -166,6 +169,21 @@ func (i *IntentDeclaration) ValidateAgainstServerAnnotations(toolVariant, server
 		return nil
 	}
 
+	// call_tool_read is a permission tier, not a hint: it is enforced regardless of
+	// strict mode. A tool without readOnlyHint=true may write, so reading tokens and
+	// read-only agents must not reach it through call_tool_read.
+	if toolVariant == ToolVariantRead && !IsDeclaredReadOnly(annotations) {
+		return NewIntentValidationError(
+			IntentErrorCodeReadNotDeclared,
+			fmt.Sprintf("Tool '%s' is not declared read-only by its server (readOnlyHint is not true), use call_tool_write or call_tool_destructive", serverTool),
+			map[string]interface{}{
+				"server_tool":  serverTool,
+				"tool_variant": toolVariant,
+				"recommended":  DeriveCallWith(annotations),
+			},
+		)
+	}
+
 	// No annotations means no server-side hints to validate against
 	if annotations == nil {
 		return nil
@@ -197,34 +215,33 @@ func (i *IntentDeclaration) ValidateAgainstServerAnnotations(toolVariant, server
 }
 
 // DeriveCallWith derives the recommended tool variant from server annotations.
-// Defaults to call_tool_read as the safest option when intent is unclear.
-// LLMs should analyze the tool description to override this default when appropriate.
+// Only an explicit readOnlyHint=true makes a tool a read: call_tool_read is the
+// least-privileged tier, so a tool the server did not declare read-only must not
+// land there (an unannotated github:create_issue was executed via call_tool_read).
 //
 // Priority:
 //  1. destructiveHint=true → call_tool_destructive
-//  2. readOnlyHint=false (explicitly NOT read-only) → call_tool_write
-//  3. readOnlyHint=true → call_tool_read
-//  4. No hints / nil annotations → call_tool_read (safe default)
+//  2. readOnlyHint=true → call_tool_read
+//  3. readOnlyHint=false, no hints, nil annotations → call_tool_write (fail closed)
 func DeriveCallWith(annotations *config.ToolAnnotations) string {
 	if annotations != nil {
 		// Destructive takes highest priority
 		if annotations.DestructiveHint != nil && *annotations.DestructiveHint {
 			return ToolVariantDestructive
 		}
-		// Explicit readOnlyHint=false means server says it's NOT read-only
-		if annotations.ReadOnlyHint != nil && !*annotations.ReadOnlyHint {
-			return ToolVariantWrite
-		}
-		// Explicit readOnlyHint=true
-		if annotations.ReadOnlyHint != nil && *annotations.ReadOnlyHint {
-			return ToolVariantRead
-		}
 	}
-	// No annotations, or annotations without any hints set:
-	// Default to read as the safest option. Most tools are read-only
-	// (search, query, list, get, fetch, check, view, find operations).
-	// LLMs should analyze tool descriptions to select write/destructive when appropriate.
-	return ToolVariantRead
+	if IsDeclaredReadOnly(annotations) {
+		return ToolVariantRead
+	}
+	// readOnlyHint=false or absent: the server did not promise a read.
+	return ToolVariantWrite
+}
+
+// IsDeclaredReadOnly reports whether the server explicitly declared the tool
+// read-only (readOnlyHint=true). Absent hints are not a declaration: per the MCP
+// spec readOnlyHint defaults to false.
+func IsDeclaredReadOnly(annotations *config.ToolAnnotations) bool {
+	return annotations != nil && annotations.ReadOnlyHint != nil && *annotations.ReadOnlyHint
 }
 
 // readVerbs are tool-name prefixes/verbs that indicate a read-only operation.

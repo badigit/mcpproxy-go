@@ -49,7 +49,9 @@ func TestHandleCallToolVariant_PanicRecovery(t *testing.T) {
 			"name": "panic-server:panic_tool",
 		}
 
-		result, err := proxy.handleCallToolVariant(context.Background(), request, contracts.ToolVariantRead)
+		// Write variant: call_tool_read on an unannotated tool is rejected before the
+		// storage lookup, so it would not reach the panic.
+		result, err := proxy.handleCallToolVariant(context.Background(), request, contracts.ToolVariantWrite)
 
 		// Before fix: would return (nil, nil), crashing mcp-go.
 		// After fix: must return a proper error result.

@@ -216,6 +216,7 @@ func TestE2E_SensitiveData_FilePath(t *testing.T) {
 		{
 			Name:        "read_file",
 			Description: "Reads a file",
+			Annotations: mcp.ToolAnnotation{ReadOnlyHint: mcp.ToBoolPtr(true)}, // call_tool_read requires a read-only declaration
 			InputSchema: mcp.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{

@@ -293,12 +293,38 @@ func TestIntentDeclaration_ValidateAgainstServerAnnotations(t *testing.T) {
 		wantErrCode string
 	}{
 		{
-			name: "no annotations - always allowed",
+			name: "call_tool_read without annotations - rejected (even non-strict)",
 			intent: IntentDeclaration{
 				OperationType: OperationTypeRead,
 			},
 			toolVariant: ToolVariantRead,
-			serverTool:  "server:tool",
+			serverTool:  "github:create_issue",
+			annotations: nil,
+			strict:      false,
+			wantErr:     true,
+			wantErrCode: IntentErrorCodeReadNotDeclared,
+		},
+		{
+			name: "call_tool_read with readOnlyHint=false - rejected (even non-strict)",
+			intent: IntentDeclaration{
+				OperationType: OperationTypeRead,
+			},
+			toolVariant: ToolVariantRead,
+			serverTool:  "server:write_tool",
+			annotations: &config.ToolAnnotations{
+				ReadOnlyHint: &falseVal,
+			},
+			strict:      false,
+			wantErr:     true,
+			wantErrCode: IntentErrorCodeReadNotDeclared,
+		},
+		{
+			name: "call_tool_write without annotations - allowed",
+			intent: IntentDeclaration{
+				OperationType: OperationTypeWrite,
+			},
+			toolVariant: ToolVariantWrite,
+			serverTool:  "github:create_issue",
 			annotations: nil,
 			strict:      true,
 			wantErr:     false,
@@ -328,10 +354,10 @@ func TestIntentDeclaration_ValidateAgainstServerAnnotations(t *testing.T) {
 			},
 			strict:      true,
 			wantErr:     true,
-			wantErrCode: IntentErrorCodeServerMismatch,
+			wantErrCode: IntentErrorCodeReadNotDeclared,
 		},
 		{
-			name: "call_tool_read on destructiveHint=true - allowed (non-strict)",
+			name: "call_tool_read on destructiveHint=true - rejected (non-strict)",
 			intent: IntentDeclaration{
 				OperationType: OperationTypeRead,
 			},
@@ -340,8 +366,9 @@ func TestIntentDeclaration_ValidateAgainstServerAnnotations(t *testing.T) {
 			annotations: &config.ToolAnnotations{
 				DestructiveHint: &trueVal,
 			},
-			strict:  false,
-			wantErr: false,
+			strict:      false,
+			wantErr:     true,
+			wantErrCode: IntentErrorCodeReadNotDeclared,
 		},
 		{
 			name: "call_tool_write on destructiveHint=true - rejected (strict)",
@@ -397,7 +424,7 @@ func TestIntentDeclaration_ValidateAgainstServerAnnotations(t *testing.T) {
 			wantErr: false, // Not an error, just informational
 		},
 		{
-			name: "call_tool_read on destructiveHint=false - allowed",
+			name: "call_tool_read on destructiveHint=false only - rejected (no read-only declaration)",
 			intent: IntentDeclaration{
 				OperationType: OperationTypeRead,
 			},
@@ -406,8 +433,9 @@ func TestIntentDeclaration_ValidateAgainstServerAnnotations(t *testing.T) {
 			annotations: &config.ToolAnnotations{
 				DestructiveHint: &falseVal,
 			},
-			strict:  true,
-			wantErr: false,
+			strict:      true,
+			wantErr:     true,
+			wantErrCode: IntentErrorCodeReadNotDeclared,
 		},
 	}
 
@@ -435,14 +463,14 @@ func TestDeriveCallWith(t *testing.T) {
 		want        string
 	}{
 		{
-			name:        "nil annotations - defaults to read",
+			name:        "nil annotations - write (no read-only declaration)",
 			annotations: nil,
-			want:        ToolVariantRead,
+			want:        ToolVariantWrite,
 		},
 		{
-			name:        "empty annotations - defaults to read",
+			name:        "empty annotations - write (no read-only declaration)",
 			annotations: &config.ToolAnnotations{},
-			want:        ToolVariantRead,
+			want:        ToolVariantWrite,
 		},
 		{
 			name: "destructiveHint=true - returns destructive",

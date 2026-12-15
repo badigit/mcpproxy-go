@@ -1413,6 +1413,7 @@ func TestE2E_IntentDeclarationToolVariants(t *testing.T) {
 		{
 			Name:        "read_data",
 			Description: "Reads data without modification",
+			Annotations: mcp.ToolAnnotation{ReadOnlyHint: mcp.ToBoolPtr(true)}, // call_tool_read requires a read-only declaration
 			InputSchema: mcp.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{
@@ -2851,6 +2852,7 @@ func TestE2E_ServerDeleteReaddDifferentTools(t *testing.T) {
 		{
 			Name:        "new_tool_gamma",
 			Description: "New tool gamma after server re-add",
+			Annotations: mcp.ToolAnnotation{ReadOnlyHint: mcp.ToBoolPtr(true)}, // call_tool_read requires a read-only declaration
 			InputSchema: mcp.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{

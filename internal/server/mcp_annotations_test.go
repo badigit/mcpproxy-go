@@ -387,36 +387,28 @@ func TestAnnotationFiltering_NoFiltersPassAll(t *testing.T) {
 	assert.Len(t, filtered, 3)
 }
 
-// TestAnnotationFiltering_ReadOnlyOnly_UnannotatedReadVerbsKept is the primary
-// regression for retrieve-tools-read-only-filter-drops-unannotated-tools: upstreams
-// like mcpvault/obsidian emit NO annotations object at all. read_only_only must fall
-// back to the verb-based READ classification and keep genuinely read-only tools.
-func TestAnnotationFiltering_ReadOnlyOnly_UnannotatedReadVerbsKept(t *testing.T) {
+// TestAnnotationFiltering_ReadOnlyOnly_UnannotatedExcluded: read_only_only keeps
+// only tools the server declared readOnlyHint=true. A read-looking name is not a
+// declaration: unannotated edo_request_signature or push_files would pass a verb
+// heuristic, and call_tool_read now rejects unannotated tools (p0be.20), so the
+// filter must not offer them as reads.
+func TestAnnotationFiltering_ReadOnlyOnly_UnannotatedExcluded(t *testing.T) {
 	tools := []annotatedSearchResult{
 		{serverName: "obsidian", toolName: "search_notes", annotations: nil},
-		{serverName: "obsidian", toolName: "read_note", annotations: nil},
-		{serverName: "obsidian", toolName: "list_directory", annotations: nil},
-		{serverName: "obsidian", toolName: "get_active_file", annotations: nil},
-		// Write/destructive verbs with no annotations must still be excluded.
 		{serverName: "obsidian", toolName: "create_note", annotations: nil},
-		{serverName: "obsidian", toolName: "delete_note", annotations: nil},
+		{serverName: "b24-diadoc", toolName: "edo_request_signature", annotations: nil},
+		{serverName: "obsidian", toolName: "read_note", annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true)}},
 	}
 
 	filtered := filterByAnnotations(tools, true, false, false)
 
-	got := make([]string, 0, len(filtered))
-	for _, f := range filtered {
-		got = append(got, f.toolName)
-	}
-	assert.ElementsMatch(t,
-		[]string{"search_notes", "read_note", "list_directory", "get_active_file"},
-		got,
-		"unannotated read-verb tools must be kept; write/destructive verbs excluded")
+	assert.Len(t, filtered, 1)
+	assert.Equal(t, "read_note", filtered[0].toolName)
 }
 
 // TestAnnotationFiltering_ReadOnlyOnly_ExplicitFalseExcluded asserts that a tool
 // EXPLICITLY annotated readOnlyHint=false stays excluded even if its name looks
-// read-ish — the explicit server hint wins over the name heuristic.
+// read-ish — the explicit server hint wins over the name.
 func TestAnnotationFiltering_ReadOnlyOnly_ExplicitFalseExcluded(t *testing.T) {
 	tools := []annotatedSearchResult{
 		{
@@ -427,7 +419,7 @@ func TestAnnotationFiltering_ReadOnlyOnly_ExplicitFalseExcluded(t *testing.T) {
 		{
 			serverName:  "obsidian",
 			toolName:    "search_notes",
-			annotations: nil, // unannotated read verb => kept
+			annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true)},
 		},
 	}
 

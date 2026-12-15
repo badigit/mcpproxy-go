@@ -460,7 +460,7 @@ func TestRetrieveToolsCallWithAnnotations(t *testing.T) {
 		case "myserver:list_items":
 			assert.Equal(t, "call_tool_read", callWith)
 		case "myserver:unknown_tool":
-			assert.Equal(t, "call_tool_read", callWith) // nil annotations → safe default
+			assert.Equal(t, "call_tool_write", callWith) // nil annotations → no read-only declaration
 		}
 	}
 }

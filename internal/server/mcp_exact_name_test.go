@@ -127,20 +127,28 @@ func TestRetrieveTools_ExactName_ResolvesIndexedTool(t *testing.T) {
 		"exact match should be ranked first")
 }
 
-// TestRetrieveTools_ExactName_WithAnnotationFilters verifies the exact-name result
-// still survives read_only_only (the tool is read-only by name even with no
-// annotations) and is dropped only when it would genuinely be filtered out.
+// TestRetrieveTools_ExactName_WithAnnotationFilters verifies read_only_only on an
+// exact-name query: a tool without a readOnlyHint=true declaration is dropped even
+// when its name looks like a read (p0be.20: call_tool_read rejects such tools, so
+// the filter must not offer them). The keep path for declared read-only tools is
+// covered by TestAnnotationFiltering_ReadOnlyOnly_UnannotatedExcluded.
 func TestRetrieveTools_ExactName_WithAnnotationFilters(t *testing.T) {
 	proxy := createTestMCPProxyServer(t)
 	indexObsidianSearchNotes(t, proxy)
 
-	// read_only_only: search_notes is read-only by verb classification → kept.
+	// Without read_only_only the exact tool resolves.
 	resp := retrieveTools(t, proxy, map[string]interface{}{
+		"query": "obsidian:search_notes",
+	})
+	assert.Contains(t, toolNamesFromResponse(resp), "obsidian:search_notes")
+
+	// read_only_only: search_notes has no readOnlyHint=true → excluded.
+	resp = retrieveTools(t, proxy, map[string]interface{}{
 		"query":          "obsidian:search_notes",
 		"read_only_only": true,
 	})
-	assert.Contains(t, toolNamesFromResponse(resp), "obsidian:search_notes",
-		"read-only exact tool must survive read_only_only filter")
+	assert.NotContains(t, toolNamesFromResponse(resp), "obsidian:search_notes",
+		"unannotated exact tool must not pass read_only_only")
 
 	// A write tool requested exactly under read_only_only must be excluded.
 	resp = retrieveTools(t, proxy, map[string]interface{}{
