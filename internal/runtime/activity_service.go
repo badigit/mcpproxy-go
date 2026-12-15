@@ -31,8 +31,9 @@ type SensitiveDataEventEmitter interface {
 // ActivityService subscribes to activity events and persists them to storage.
 // It runs as a background goroutine and handles activity recording non-blocking.
 type ActivityService struct {
-	storage *storage.Manager
-	logger  *zap.Logger
+	journalRetention bool
+	storage          *storage.Manager
+	logger           *zap.Logger
 
 	// Channel for receiving events
 	eventCh chan Event
@@ -143,6 +144,15 @@ func (s *ActivityService) runRetentionLoop(ctx context.Context) {
 
 // runRetentionCleanup performs the actual retention cleanup.
 func (s *ActivityService) runRetentionCleanup() {
+	if s.journalRetention {
+		deleted, err := s.storage.PruneJournalHistory(time.Now().Add(-7*24*time.Hour), 256<<20)
+		if err != nil {
+			s.logger.Error("Failed to prune gateway journals", zap.Error(err))
+		} else {
+			s.logger.Info("Gateway journal retention completed", zap.Int("activity_deleted", deleted[0]), zap.Int("tool_calls_deleted", deleted[1]))
+		}
+		return
+	}
 	s.logger.Debug("Running activity retention cleanup",
 		zap.Duration("max_age", s.maxAge),
 		zap.Int("max_records", s.maxRecords))
